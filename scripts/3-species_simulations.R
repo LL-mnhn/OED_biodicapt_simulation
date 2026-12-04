@@ -74,7 +74,8 @@ plot_virtualspecies_rasters <- function() {
 ##### Load datasets ##### -----------------------------------------------------
 cli_alert_info("Loading datasets...")
 # environmental data for virtual species (downsampled version)
-envs_t_raster_subres <- get_master_t_rasters(mode = "res", keep.lyr = X_VARIABLES)
+envs_t_raster_subres <- get_master_t_rasters(
+    mode = "res", keep.lyr = X_VARIABLES)
 
 # species + environmental dataset (a sort of biased "ground truth")
 stoc_df <- fix_names(vect(STOC_OBS_TRF))
@@ -91,7 +92,7 @@ cli_alert_success("Datasets loaded!\n\n")
 ##### Simulations ##### -------------------------------------------------------
 cli_alert_info("Simulation of species distributions...")
 
-### 1. Use base virtualspecies::generateSpFromPCA function 
+### Use base virtualspecies::generateSpFromPCA function 
 #       - This function does all the work for us, we just need to specify
 #         species.prevalence to mimic our observed species prevalence
 simulations <- simulate_from_PCA(
@@ -108,6 +109,18 @@ saveRDS(
     file = file.path(SIMULATE_PATH, "simulations.rds"))
 plot_virtualspecies_rasters()
 
+
+##### Plot results on PCA (first k-fold only) ##### ---------------------------
+# Ellipsoids of all species in stoc (separately)
+ellipses_sim_pca_plot <- ellipses_of_all_species(
+    old_pca = env_pca, 
+    species_names = NAME_SP_SIMUL, 
+    sp_params = simulations$sp_params[[1]]) # Only shows first k_fold
+standardised_ggplot_save(
+    ellipses_sim_pca_plot, file.path(SIMULATE_PATH, "ellipses_sim_species.pdf"))
+
+
+##### Observed rank-occurence curve ##### -------------------------------------
 cli_alert_info("Computing rank occurences...")
 # compare occurences with stoc_df
 stoc_simulations <- list()

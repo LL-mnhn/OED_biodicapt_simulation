@@ -206,16 +206,19 @@ NAME_SP_SIMUL <- paste0("sp_", seq(1:length(NAMES_SPECIES)))
 
 ### Simulations and Models ----------------------------------------------------
 K_FOLDS <- 10
+K_MULTIPLY <- 3 # Some strategies are run several times per k_folds, 
+                # to get rough averages for "random" strategies
+MULTIPLY_STRATS <- c("random-sampling", "by-region")
 PROBABILITY_TP <- 0.95 # True Positives rate (detection rate)
 PROBABILITY_FP <- 0.01 # False Positives rate (error rate) cannot be less than min(prevalence)
 
-# REGIONS: arbitrary ordered for the "regional" strategy
-ORDER_REGIONS <- c(
+# REGIONS: arbitrary ordered for the "by-region" strategy
+REGIONS <- c(
     "NORMANDIE", "GRAND-EST", "OCCITANIE", "HAUTS-DE-FRANCE", 
     "BOURGOGNE-FRANCHE-COMTE", "NOUVELLE-AQUITAINE", "CENTRE-VAL DE LOIRE",
     "PROVENCE-ALPES-COTE D'AZUR", "BRETAGNE", "ILE-DE-FRANCE",
-    "AUVERGNE-RHONE-ALPES", "PAYS DE LOIRE"   
-)                  
+    "AUVERGNE-RHONE-ALPES", "PAYS DE LOIRE"
+)
 
 # FYI: 
 #   - "clc" is removed because it is a categorical variable
@@ -289,8 +292,8 @@ ACTIONABLE_VARIABLES <- c("light.pollution", "pesticides")
 ### Plot styling --------------------------------------------------------------
 FONT <- ifelse((Sys.info()["user"] == "lehnhofl")[[1]], "sans", "Lexend")
 PALETTE <- c("#D9054E", "#28A349", "#246CBC", 
-             "#FFB703", "#C2562F", "#5D7B84",
-             "#7B2CBF", "#333333", "#0FA3B1", 
+             "#FFB703", "#7B2CBF", "#C2562F",
+             "#5D7B84", "#333333", "#0FA3B1", 
              "#890f40")
 
 SHAPES <- c(21, 22, 23, 24, 25, 8, 13, 7)

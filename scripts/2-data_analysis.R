@@ -239,26 +239,6 @@ histogram_covariables_plus_densities <- function(hist_plot, df, x_cols) {
     return(hist_plot)
 }
 
-ellipses_of_all_covariables <- function(old_pca, df) {
-    ellipses_df <- data.frame()
-    for (sp in fix_names(NAMES_SPECIES)) {
-        local_results <- suppressMessages(project_on_existing_pca(
-            old_pca$pca, old_pca$plot_ind, df, sp))
-        local_ellipse <- compute_ellipse(local_results$sp_coords)
-        local_ellipse$species <- sp
-        ellipses_df <- rbind(ellipses_df, local_ellipse)
-    }
-    extended_pca_plot <- ggplot() +
-        scale_color_manual(values = rainbow(40)) +
-        scale_fill_manual(values = rainbow(40)) +
-        geom_polygon(
-            data = ellipses_df,
-            aes(x = Dim.1, y = Dim.2, group = species, color = species, fill = species),
-            alpha = 0.15
-        )
-    return( my_custom_ggplot_theme(extended_pca_plot, with_palette = FALSE))
-}
-
 
 ##### Transform datasets ##### ------------------------------------------------
 # Transformations are fitted on BIODICAPT + 500 ENI (since it is our training data)
@@ -402,24 +382,31 @@ cli_alert_info("Analysis of sightings...")
 # species + environmental dataset (a sort of biased "ground truth")
 t_stoc_df <- fix_names(vect(STOC_OBS_TRF))
 
-# Plot ellipsoids
-ellipses_pca_plot <- ellipses_of_all_covariables(result_pca, t_stoc_df)
+# Ellipsoids of all species in stoc (separately)
+ellipses_pca_plot <- ellipses_of_all_species(
+    old_pca = result_pca, 
+    species_names = fix_names(NAMES_SPECIES), 
+    df = t_stoc_df)
 standardised_ggplot_save(
     ellipses_pca_plot, file.path(EXPLORE_PATH, "ellipses_stoc.pdf"))
+
+# Ellipsoids of all species in stoc (grouped)
 projected <- project_on_existing_pca(
     result_pca$pca, result_pca$plot_ind, t_stoc_df, group = NULL)
 print(projected$sp_plot_ind)
 standardised_ggplot_save(
     projected$sp_plot_ind, file.path(EXPLORE_PATH, "pca_ellipses_stoc.pdf"))
 
-### Plot all densities
+
+##### Feature distribution ##### ----------------------------------------------
 densities_plot <- histogram_covariables_plus_densities(
     hist_grid_plot, t_stoc_df, x_cols = names(t_env_df))
 print(densities_plot)
 standardised_ggplot_save(densities_plot, 
     file.path(EXPLORE_PATH, "hist_rasters_and_stoc.pdf"))
 
-### Plot observed rank-occurence curve 
+
+##### Observed rank-occurence curve ##### -------------------------------------
 # (proxy to rank-abundance for presence/absence data)
 rank_occurence_plot <- rank_occurence_curves(
     t_stoc_df, fix_names(NAMES_SPECIES))

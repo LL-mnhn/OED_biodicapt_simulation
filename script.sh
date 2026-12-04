@@ -21,6 +21,10 @@ set -e
 START_TIME=$(date '+%Y-%m-%d %H:%M:%S %Z')
 START_SEC=$(date '+%s')
 
+## Run script (STEP 2)
+rm -rf outputs/data_exploration/*
+Rscript -e 'source(".Rprofile"); source("scripts/2-data_analysis.R")'
+
 ## Run script (STEP 3)
 rm -rf outputs/simulations/*
 Rscript -e 'source(".Rprofile"); source("scripts/3-species_simulations.R")'

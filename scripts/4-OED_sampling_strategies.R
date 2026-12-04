@@ -40,7 +40,13 @@ NCHAINS <- 3
 EFFECTS <- list(
     # Reference effects (ALWAYS the first element)
     list(
-        R_EFFECTS = c("site"),  # Best according to outputs_2026-11-16
+        R_EFFECTS = c("site"),  # Best according to tests (2026-11-16)
+        NEW_SAMPLE_SIZES = c(0),
+        STRATEGIES = c("none")
+    ),
+    # Test random effects
+    list(
+        R_EFFECTS = c("none"),
         NEW_SAMPLE_SIZES = c(0),
         STRATEGIES = c("none")
     ),
@@ -53,6 +59,7 @@ EFFECTS <- list(
             "max-uncertainty", "ds-optimality", "i-optimality")
     )
 )
+
 REFERENCE_EFFECTS <- EFFECTS[1][[1]] # Always the first element (isolate it)
 saveRDS(EFFECTS, file.path(RESULTS_PATH, "effects.rds"))
 
@@ -84,52 +91,52 @@ prepare_datasets <- function() {
                     "[k-fold {k}/{K_FOLDS}]: Observation of sp {sp_i}/{length(NAME_SP_SIMUL)}...")
             )
 
-            # Use CustomSampleOccurences for fixed locations
-            biodicapt_vec[[paste0("sp_", sp_i)]] <- customSampleOccurrences(
-                simulations$sp_observations[[k]][[paste0("sp_", sp_i)]],
-                biodicapt_vec,
-                detection.probability = PROBABILITY_TP,
-                error.probability = PROBABILITY_FP
-            )
-            eni500_vec[[paste0("sp_", sp_i)]] <- customSampleOccurrences(
-                simulations$sp_observations[[k]][[paste0("sp_", sp_i)]],
-                eni500_vec,
-                detection.probability = PROBABILITY_TP,
-                error.probability = PROBABILITY_FP
-            )
-            stoc_vec[[paste0("sp_", sp_i)]] <- customSampleOccurrences(
-                simulations$sp_observations[[k]][[paste0("sp_", sp_i)]],
-                stoc_vec,
-                detection.probability = PROBABILITY_TP,
-                error.probability = PROBABILITY_FP
-            )
+            # # Use CustomSampleOccurences for fixed locations
+            # biodicapt_vec[[paste0("sp_", sp_i)]] <- customSampleOccurrences(
+            #     simulations$sp_observations[[k]][[paste0("sp_", sp_i)]],
+            #     biodicapt_vec,
+            #     detection.probability = PROBABILITY_TP,
+            #     error.probability = PROBABILITY_FP
+            # )
+            # eni500_vec[[paste0("sp_", sp_i)]] <- customSampleOccurrences(
+            #     simulations$sp_observations[[k]][[paste0("sp_", sp_i)]],
+            #     eni500_vec,
+            #     detection.probability = PROBABILITY_TP,
+            #     error.probability = PROBABILITY_FP
+            # )
+            # stoc_vec[[paste0("sp_", sp_i)]] <- customSampleOccurrences(
+            #     simulations$sp_observations[[k]][[paste0("sp_", sp_i)]],
+            #     stoc_vec,
+            #     detection.probability = PROBABILITY_TP,
+            #     error.probability = PROBABILITY_FP
+            # )
 
-            # # Use customSampleOccurrencesLocationFree for all datasets
-            # # (designed for anonymised data but works for all)
-            # biodicapt_vec[[sp_name]] <- customSampleOccurrencesLocationFree(
-            #     vector_stack = biodicapt_vec[X_VARIABLES], 
-            #     precomputed_pca = env_pca$pca, 
-            #     sp_pca_coords = simulations$sp_params[[k]][[sp_name]], 
-            #     sp_pa_params = simulations$sp_pa_params[[k]][[sp_name]], 
-            #     detection.probability = PROBABILITY_TP,
-            #     error.probability = PROBABILITY_FP
-            # )
-            # eni500_vec[[sp_name]] <- customSampleOccurrencesLocationFree(
-            #     vector_stack = eni500_vec[X_VARIABLES], 
-            #     precomputed_pca = env_pca$pca, 
-            #     sp_pca_coords = simulations$sp_params[[k]][[sp_name]], 
-            #     sp_pa_params = simulations$sp_pa_params[[k]][[sp_name]], 
-            #     detection.probability = PROBABILITY_TP,
-            #     error.probability = PROBABILITY_FP
-            # )
-            # stoc_vec[[sp_name]] <- customSampleOccurrencesLocationFree(
-            #     vector_stack = stoc_vec[X_VARIABLES], 
-            #     precomputed_pca = env_pca$pca, 
-            #     sp_pca_coords = simulations$sp_params[[k]][[sp_name]], 
-            #     sp_pa_params = simulations$sp_pa_params[[k]][[sp_name]], 
-            #     detection.probability = PROBABILITY_TP,
-            #     error.probability = PROBABILITY_FP
-            # )
+            # Use customSampleOccurrencesLocationFree for all datasets
+            # (designed for anonymised data but works for all)
+            biodicapt_vec[[sp_name]] <- customSampleOccurrencesLocationFree(
+                vector_stack = biodicapt_vec[X_VARIABLES], 
+                precomputed_pca = env_pca$pca, 
+                sp_pca_coords = simulations$sp_params[[k]][[sp_name]], 
+                sp_pa_params = simulations$sp_pa_params[[k]][[sp_name]], 
+                detection.probability = PROBABILITY_TP,
+                error.probability = PROBABILITY_FP
+            )
+            eni500_vec[[sp_name]] <- customSampleOccurrencesLocationFree(
+                vector_stack = eni500_vec[X_VARIABLES], 
+                precomputed_pca = env_pca$pca, 
+                sp_pca_coords = simulations$sp_params[[k]][[sp_name]], 
+                sp_pa_params = simulations$sp_pa_params[[k]][[sp_name]], 
+                detection.probability = PROBABILITY_TP,
+                error.probability = PROBABILITY_FP
+            )
+            stoc_vec[[sp_name]] <- customSampleOccurrencesLocationFree(
+                vector_stack = stoc_vec[X_VARIABLES], 
+                precomputed_pca = env_pca$pca, 
+                sp_pca_coords = simulations$sp_params[[k]][[sp_name]], 
+                sp_pa_params = simulations$sp_pa_params[[k]][[sp_name]], 
+                detection.probability = PROBABILITY_TP,
+                error.probability = PROBABILITY_FP
+            )
         }
 
         # clean columns
@@ -172,11 +179,23 @@ prepare_datasets <- function() {
 #   - target_set: a dataframe of sites where predictions should be as precise
 #       as possible (only used when strat="i-optimality"). Default is NULL: 
 #       the candidates are used as a proxy for the region of interest.
+#   - random_seed: a numeric. Ensures reproducible selection of new samples for
+#       random strategies.
+#   - repetition : a numeric. For random strategies, indicates if it is the 
+#       position of the repetition (between 1 and K_MULTIPLY).
 # RETURNS:
 #   - base_subset with the selected rows of extension_subset appended.
 extended_training_design <- function(
-    strat, base_subset, extension_subset, new_sample_size, variables, hM,
-    actionable = ACTIONABLE_VARIABLES, target_set = NULL, random_seed = 42) {
+        strat,
+        base_subset,
+        extension_subset,
+        new_sample_size,
+        variables,
+        hM,
+        actionable = ACTIONABLE_VARIABLES,
+        target_set = NULL,
+        repetition = 1,
+        random_seed = 42) {
     strat <- tolower(strat)
 
     # dataset changes depending on chosen strat
@@ -194,7 +213,9 @@ extended_training_design <- function(
         #           always the same ones. (Its ok because its not the strategy
         #           that should perform well anyway).
         idx_random <- withr::with_seed(
-            random_seed, sample.int(nrow(candidates)))[seq_len(new_sample_size)]
+                random_seed*repetition, 
+                sample.int(nrow(candidates))
+            )[seq_len(new_sample_size)]
         extended_set <- bind_rows(base_subset, candidates[idx_random, ])
         
     } else if (strat == "by-region") {
@@ -204,7 +225,7 @@ extended_training_design <- function(
         #   - when all points are selected, pick a new region
         #   - repeat
         idx_candidates <- c()
-        for (region_name in ORDER_REGIONS) {
+        for (region_name in REGIONS) {
             if (length(idx_candidates) < new_sample_size) {
                 regional_subset <- extension_subset |> 
                     filter(region == region_name)
@@ -216,8 +237,9 @@ extended_training_design <- function(
                 idx_candidates <- c(
                     idx_candidates, 
                     withr::with_seed(
-                        random_seed, 
-                        sample(regional_subset$row_id))[seq_len(select_n_rows)]
+                            random_seed*repetition, 
+                            sample(regional_subset$row_id)
+                        )[seq_len(select_n_rows)]
                 )
             }
         }
@@ -325,7 +347,7 @@ extended_training_design <- function(
 optimise_model_training <- function(
         training_set, remaining_pool,
         params, 
-        run_k_fold, run_folder_path,
+        run_k_fold, run_folder_path, repetition = 1,
         x_variables = X_VARIABLES, y_species = NAME_SP_SIMUL,
         ref_model_effects = REFERENCE_EFFECTS,
         actionable = ACTIONABLE_VARIABLES, target_set = NULL) {
@@ -356,9 +378,9 @@ optimise_model_training <- function(
         nchar(strategy))
     n_new_samples_per_part <- split_evenly(params$NEW_SAMPLE_SIZES, n_parts)
     
-    if (    tolower(strategy_alone) %in% 
+    if (tolower(strategy_alone) %in% 
             c("max-uncertainty", "ds-optimality", "i-optimality")
-    ) {
+            ) {
         # these strategies need an initial model to compute uncertainty / 
         # information on. For that, we can use the BASE_MODEL, fitted with the 
         # same random effects as the current run.
@@ -395,7 +417,8 @@ optimise_model_training <- function(
             variables = x_variables,
             hM = previous_model,
             actionable = actionable,
-            target_set = target_set)
+            target_set = target_set,
+            repetition = repetition)
         # points added to training_set must be removed from remaining_pool
         remaining_pool <- remaining_pool |>
             filter(!(row_id %in% training_set$row_id))
@@ -437,6 +460,18 @@ saveRDS(
     wrap_simulations(datasets), 
     file = file.path(RESULTS_PATH, "datasets.rds"))
 
+# Show simulated ellipses (for first k_fold only)
+k_fold_ell <- 1
+env_pca <- readRDS(file.path(EXPLORE_PATH, "pca_data.rds"))
+ellipses_pca_plot <- ellipses_of_all_species(
+    old_pca = env_pca, 
+    species_names = NAME_SP_SIMUL, 
+    df = datasets[[k_fold_ell]]$test)
+standardised_ggplot_save(
+    ellipses_pca_plot, file.path(
+        RESULTS_PATH, 
+        paste0("ellipses_test_k", k_fold_ell, ".pdf")))
+
 
 ##### Running model ##### -----------------------------------------------------
 cli_alert_info("------------ Fitting models ------------\n\n")
@@ -444,50 +479,58 @@ for (k in seq(K_FOLDS)) {
     for (p in seq_len(nrow(param_grid))) {
         cli_alert_info("---- [k-fold {k}/{K_FOLDS}]: Run {p} of {nrow(param_grid)} ----")
         
-        # In each run, we use simulated data:
-        #   - we train on "BIODICAPT" simulations
-        #   - we use "500ENI" as a new pool of observations 
-        #   - we use "STOC" simulations as test data
-
         # 0. Load parameters
         cli_alert_info("Loading parameters...")
         local_parameters <- param_grid[p, ]
-        local_path_results <- make_run_path(
-            folder = RESULTS_PATH, 
-            params = local_parameters,
-            k_fold = k
-        )   
-        if (file.exists(local_path_results)) {
-            stop("Error, model folder already exists!")
+
+        if (local_parameters$STRATEGIES %in% MULTIPLY_STRATS) {
+            max_variations <- K_MULTIPLY
         } else {
-            # create
-            dir.create(local_path_results, recursive = TRUE)
-            # save parameters for this run (same as in name but easier to access)
-            local_parameters_extended <- c(as.list(local_parameters), list(k = k))
-            saveRDS(
-                local_parameters_extended, 
-                file.path(local_path_results, "local_parameters.rds"))
+            max_variations <- 1
         }
 
-        # 1. Fit model
-        cli_alert_info("Fitting model...")
-        opt_model <- optimise_model_training(
-            training_set = datasets[[k]]$train, 
-            remaining_pool = datasets[[k]]$new_pool,
-            params = local_parameters, 
-            run_k_fold = k, run_folder_path = local_path_results) 
-        # Save new_pool IDs
-        saveRDS(
-            grep("id_eni500", opt_model$base_dataset$row_id, value = TRUE, invert = FALSE), 
-            file.path(local_path_results, "ID_new_samples.rds"))
-    
-        # 2. Analysis of convergence
-        cli_alert_info("Compiling convergence diagnostics...")
-        . <- convergence_hmsc(
-            hM = opt_model$fitted_model, 
-            nchains = NCHAINS, 
-            thin = THIN, 
-            save_folder = local_path_results)
+        for (random_variation in seq(max_variations)) {
+            local_path_results <- make_run_path(
+                folder = RESULTS_PATH, 
+                params = local_parameters,
+                k_fold = k + (random_variation-1)*K_FOLDS
+            )   
+            if (file.exists(local_path_results)) {
+                stop("Error, model folder already exists!")
+            } else {
+                # create
+                dir.create(local_path_results, recursive = TRUE)
+                # save parameters for this run (same as in name but easier to access)
+                local_parameters_extended <- c(
+                    as.list(local_parameters), 
+                    list(k = k + (random_variation-1)*K_FOLDS))
+                saveRDS(
+                    local_parameters_extended, 
+                    file.path(local_path_results, "local_parameters.rds"))
+            }
+
+            # 1. Fit model
+            cli_alert_info("Fitting model...")
+            opt_model <- optimise_model_training(
+                training_set = datasets[[k]]$train, 
+                remaining_pool = datasets[[k]]$new_pool,
+                params = local_parameters, 
+                run_k_fold = k + (random_variation-1)*K_FOLDS, 
+                run_folder_path = local_path_results,
+                repetition = random_variation) 
+            # Save new_pool IDs
+            saveRDS(
+                grep("id_eni500", opt_model$base_dataset$row_id, value = TRUE, invert = FALSE), 
+                file.path(local_path_results, "ID_new_samples.rds"))
+        
+            # 2. Analysis of convergence
+            cli_alert_info("Compiling convergence diagnostics...")
+            . <- convergence_hmsc(
+                hM = opt_model$fitted_model, 
+                nchains = NCHAINS, 
+                thin = THIN, 
+                save_folder = local_path_results) 
+        }
         
         cli_alert_success("Run complete!\n\n")
     }

@@ -18,6 +18,7 @@ library(terra)
 library(Hmsc)
 library(coda)
 library(lme4)
+library(ade4)
 library(cli)
 library(sf)
 
@@ -727,6 +728,507 @@ ggplot_quantitative_df_on_background_map <- function(
         return(my_custom_ggplot_theme(
             map_obs, with_palette = FALSE, is_map = TRUE))
     }
+}
+
+
+##### PCA ##### ---------------------------------------------------------------
+# A function to compute ellipses in the same way as "stat_ellipse" in 
+# make_pca_and_plots
+# ARGS:
+#   - df: a dataframe (or SpatVector object)
+#   - x, y: strings. Names of the first and second dimension 
+#   - level: a numeric between 0 and 1. The confidence level for the ellipse
+#   - segments: an integer. The number of segments used to draw the ellipse
+# RETURNS:
+#   - a dataframe of points forming an ellipse
+compute_ellipse <- function(df, x = "Dim.1", y = "Dim.2", level = 0.95, segments = 51) {
+    data <- df[, c(x, y)]
+    dfn <- 2
+    dfd <- nrow(data) - 1
+
+    if (dfd < 3) {
+        warning("Too few points to calculate an ellipse")
+        return(data.frame(setNames(list(NA_real_, NA_real_), c(x, y))))
+    }
+
+    v <- stats::cov.wt(data)  # "norm" method
+    shape <- v$cov
+    center <- v$center
+    chol_decomp <- chol(shape)
+    radius <- sqrt(dfn * stats::qf(level, dfn, dfd))
+
+    angles <- (0:segments) * 2 * pi / segments
+    unit_circle <- cbind(cos(angles), sin(angles))
+    ellipse <- t(center + radius * t(unit_circle %*% chol_decomp))
+
+    ellipse <- as.data.frame(ellipse)
+    colnames(ellipse) <- c(x, y)
+    ellipse
+}
+
+# A function to add new points on an already existing PCA
+# ARGS:
+#   - pca_object: a PCA object computed with dudi.pca
+#   - plot_obs: a ggplot containing the output of a previous PCA
+#   - new_df: a data.frame containing the data to add to the existing PCA
+#   - group: a string. If given, filters out all rows for which df$group == 0
+# RETURNS: a list:
+#   - sp_pca: the coordinates of the old PCA + new data
+#   - sp_plot_ind: the PCA plot showing individual observations in 2D
+#   - sp_coords: the coordinates of the new data
+project_on_existing_pca <- function(pca_object, plot_obs, new_df, group = NULL) {
+    if (inherits(new_df, "SpatVector")) {
+        new_df <- as.data.frame(new_df)
+    } else if (!inherits(new_df, "data.frame")) {
+        stop(paste0("df must be a dataframe, got ", class(new_df), "."))
+    }
+
+    # select group
+    if (!is.null(group)) {
+        new_df_filtered <- new_df |> filter(.data[[group]] != 0)
+    } else {
+        group <- "single species"
+        new_df_filtered <- new_df
+    }
+
+    # clean the dataset in the same way that make_pca_and_plots does it
+    new_df_clean <- new_df_filtered |> drop_na()
+    pca_vars <- names(pca_object$tab)
+    new_df_num <- new_df_clean |> select(all_of(pca_vars))
+    if (length(names(new_df_num)) != length(pca_vars)) {
+        stop("New dataframe given has different columns than those of pca.")
+    }
+
+    # predict projection for new dataset
+    sup <- suprow(pca_object, new_df_num)
+    new_pca_coords <- sup$lisup
+    coords_df <- as.data.frame(new_pca_coords)[, 1:2]
+    colnames(coords_df) <- c("Dim.1", "Dim.2")
+
+    # Make plot manually
+    p_ind <- plot_obs +
+        geom_point(
+            data = coords_df,
+            aes(x = Dim.1, y = Dim.2),
+            color = PALETTE[1]) +
+        stat_ellipse(
+            data = coords_df,
+            aes(x = Dim.1, y = Dim.2, color = PALETTE[1], fill = PALETTE[1]),
+            geom = "polygon", alpha = 0.15, type = "norm") +
+        labs(caption = paste0("Colored group: ", group, ""))
+    p_ind <- my_custom_ggplot_theme(p_ind, light = TRUE) +
+        theme(legend.position = "none")
+
+    return(list(
+        sp_pca = new_pca_coords, 
+        sp_coords = coords_df,
+        sp_plot_ind = p_ind)) 
+}
+
+# A function to add ellipses of species distribution of a PCA plot.
+# ARGS:
+#   - old_pca: a list containing a pca plot. The output of make_pca_and_plots.
+#   - df: a data.frame. Should contain columns in old_pca and species_names.
+#   - sp_params: a list containing means and sds. One of the outputs of 
+#       simulate_from_PCA.
+#   - species_names: a vector of strings. The name of columns containing 
+#       presence-absence species data.
+# RETURNS: 
+#   - a ggplot object
+ellipses_of_all_species <- function(
+        old_pca, 
+        species_names,
+        df = NULL, 
+        sp_params = NULL
+    ) {
+    ellipses_df <- data.frame()
+
+    if (!is.null(df)) {
+        for (sp in species_names) {
+            local_results <- suppressMessages(project_on_existing_pca(
+                old_pca$pca, old_pca$plot_ind, df, sp))
+            local_ellipse <- compute_ellipse(local_results$sp_coords)
+            local_ellipse$species <- sp
+            ellipses_df <- rbind(ellipses_df, local_ellipse)
+        }
+    } else if (!is.null(sp_params)) {
+        theta <- seq(0, 2 * pi, length.out = 51)
+
+        for (sp_i in seq(species_names)) {
+            meanx <- sp_params[[sp_i]]$means["mean1"]
+            meany <- sp_params[[sp_i]]$means["mean2"]
+            sdx <- sp_params[[sp_i]]$sds["sd1"]
+            sdy <- sp_params[[sp_i]]$sds["sd2"]
+
+            ellipses_df <- rbind(
+                ellipses_df, 
+                data.frame(
+                    species = species_names[sp_i],
+                    Dim.1 = meanx + sdx * cos(theta),
+                    Dim.2 = meany + sdy * sin(theta)
+                )
+            )
+        }
+
+    } else {
+        stop("ellipses_of_all_species needs df or sp_params.")
+    }
+
+    extended_pca_plot <- old_pca$plot_ind +
+        geom_path(
+            data = ellipses_df, 
+            aes(Dim.1, Dim.2, colour = species), 
+            linewidth = 1) +
+        scale_colour_manual(values = rainbow(40)) +
+        coord_equal()
+        
+    return(my_custom_ggplot_theme(extended_pca_plot, with_palette = FALSE))
+}
+
+# A function to reduce the number of points in a scatter plot (specifically, 
+# p_ind from make_pca_and_plots()). Chooses one point per cell of grid.
+# ARGS:
+#   - plot_obs: a ggplot object, p_ind outputed by make_pca_and_plots().
+#   - n: a numeric, the number of points to keep.
+#   - n_bins: a numeric, in how many cells should each axis be divided into.
+# RETURNS:
+#   The same plot, with less points.
+thin_plot_obs <- function(
+        plot_obs, 
+        n = 2000, 
+        n_bins = 100) {
+
+    thin_idx <- function(d, m) {
+        if (nrow(d) <= n) return(seq_len(nrow(d)))
+        xv <- rlang::eval_tidy(m$x, d)
+        yv <- rlang::eval_tidy(m$y, d)
+        cell <- paste(cut(xv, n_bins, labels = FALSE),
+                      cut(yv, n_bins, labels = FALSE))
+        idx <- which(!duplicated(cell))
+        if (length(idx) > n) idx <- sort(sample(idx, n))
+        idx
+    }
+
+    # 1. Point layers that inherit the plot data: thin plot$data once
+    inherits_data <- vapply(plot_obs$layers, function(l)
+        inherits(l$geom, "GeomPoint") && inherits(l$data, "waiver"), logical(1))
+
+    if (any(inherits_data) && is.data.frame(plot_obs$data)) {
+        i <- which(inherits_data)[1]
+        m <- utils::modifyList(as.list(plot_obs$mapping),
+                               as.list(plot_obs$layers[[i]]$mapping))
+        if (!is.null(m$x) && !is.null(m$y)) {
+            plot_obs$data <- plot_obs$data[thin_idx(plot_obs$data, m), , drop = FALSE]
+        }
+    }
+
+    # 2. Point layers with their own data: replace with a thinned child layer
+    for (i in seq_along(plot_obs$layers)) {
+        lyr <- plot_obs$layers[[i]]
+        if (!inherits(lyr$geom, "GeomPoint") || !is.data.frame(lyr$data)) next
+        m <- utils::modifyList(as.list(plot_obs$mapping), as.list(lyr$mapping))
+        if (is.null(m$x) || is.null(m$y)) next
+        plot_obs$layers[[i]] <- ggplot2::ggproto(
+            NULL, lyr, data = lyr$data[thin_idx(lyr$data, m), , drop = FALSE])
+    }
+    plot_obs
+}
+
+# Shows the coordinates of new points over a previous PCA.
+# ARGS:
+#   - ref_data, compare_data: data.frames (metric, k, ...) used to
+#       compute the per-fold densities.
+#   - title: string (default: the metric).
+#   - strat_var / strat_order: column mapped to the colour (one line per
+#       level). NULL = a single line.
+#   - panel_var / panel_order, random_strategy, summary_fun, save_to: 
+#       as in distribution_plot().
+#   - collapse_strat_var: a boolean, whether the ellipses should be shown
+#       independently (FALSE, default), or on the same subplot (TRUE).
+#   - show_points: a boolean, whether points inside ellipses should be hidden 
+#       (FALSE, default) or shown (TRUE).
+#   - show_first_row_ref: a boolean, whether the reference data should be 
+#       shown (TRUE, default) or not (FALSE)
+# RETURNS:
+#   a list containing
+#       - data: coordinate of projected points
+#       - plot: the resulting ggplot
+compare_pcaplot <- function(
+        pca_object, plot_obs,
+        ref_data, compare_data,
+        title = NULL,
+        strat_var = NULL, strat_order = NULL,
+        panel_var = NULL, panel_order = NULL,
+        random_strategy = "random-sampling",
+        collapse_strat_var = FALSE,
+        show_points = FALSE,
+        show_first_row_ref = TRUE,
+        save_to = NULL) {
+
+    if (is.null(ref_data) || is.null(compare_data)) {
+        stop("Both ref_data and compare_data are required")
+    }
+    pca_vars <- names(pca_object$tab)
+    ellipse_type <- "norm"
+    ellipse_level <- 0.95
+
+    # --- helper: clean + project one dataset, keeping grouping columns ----
+    project_df <- function(df, keep_cols) {
+        if (inherits(df, "SpatVector")) df <- as.data.frame(df)
+        if (!inherits(df, "data.frame")) {
+            stop("Data must be a data.frame or SpatVector, got ", class(df)[1])
+        }
+        missing_vars <- setdiff(pca_vars, names(df))
+        if (length(missing_vars) > 0) {
+            stop("Missing PCA variables in data: ",
+                 paste(missing_vars, collapse = ", "))
+        }
+        keep_cols <- intersect(unique(keep_cols), names(df))
+        df <- df[complete.cases(df[, pca_vars, drop = FALSE]), , drop = FALSE]
+        sup <- suprow(pca_object, df[, pca_vars, drop = FALSE])
+        out <- as.data.frame(sup$lisup)[, 1:2]
+        colnames(out) <- c("Dim.1", "Dim.2")
+        dplyr::bind_cols(
+            tibble::as_tibble(df[, keep_cols, drop = FALSE]),
+            tibble::as_tibble(out))
+    }
+
+    # mean and sd of the projected coordinates, per group
+    summarise_coords <- function(df, by) {
+        df |>
+            dplyr::group_by(across(all_of(by))) |>
+            dplyr::summarise(
+                mx = mean(Dim.1, na.rm = TRUE), my = mean(Dim.2, na.rm = TRUE),
+                sdx = sd(Dim.1, na.rm = TRUE), sdy = sd(Dim.2, na.rm = TRUE),
+                .groups = "drop")
+    }
+
+    # 1. Project both datasets onto the existing PCA
+    ref_proj <- ref_data |>
+        .keep_panels(panel_var, panel_order) |>
+        project_df(panel_var)
+
+    cmp_proj <- compare_data |>
+        .keep_panels(panel_var, panel_order) |>
+        project_df(c(panel_var, strat_var))
+
+    # 2. Dummy columns / factor levels
+    if (is.null(strat_var)) {
+        cmp_proj$.strat <- factor("all")
+        strat_col <- ".strat"
+    } else {
+        strat_col <- strat_var
+        lvls_strat <- .strategy_levels(
+            cmp_proj[[strat_var]], strat_order, random_strategy)
+        cmp_proj <- .set_factor(cmp_proj, strat_var, lvls_strat)
+    }
+    cmp_proj <- .set_factor(cmp_proj, panel_var, panel_order)
+    ref_proj <- .set_factor(ref_proj, panel_var, panel_order)
+    strat_lvls <- levels(cmp_proj[[strat_col]])
+    line_colors <- .strategy_colours(
+        strat_lvls, random_strategy, random_colour = "grey50")
+
+    # Panel layout: rows = panel_var; columns = strategies unless collapsed
+    if (is.null(panel_var)) {
+        facet_rows <- NULL 
+    } else {
+        facet_rows <- vars(.data[[panel_var]])
+    }       
+    if (is.null(strat_var) || collapse_strat_var) {
+        facet_cols <- NULL
+    } else {
+        facet_cols <- vars(.data[[strat_var]])
+    }
+    
+    # =====================================================================
+    # A. Collapsed: all strategies in the same panel, diamonds + sd bars
+    # =====================================================================
+    if (collapse_strat_var) {
+        cmp_proj <- cmp_proj |> dplyr::arrange(.data[[strat_col]])
+        point_sizes <- setNames(
+            ifelse(strat_lvls %in% random_strategy, 1.5, 3), strat_lvls)
+
+        cmp_sum <- summarise_coords(cmp_proj, unique(c(panel_var, strat_col)))
+        ref_sum <- summarise_coords(ref_proj, panel_var)
+
+        # Reference mean of the first row, copied into every other row
+        ref_first_sum <- NULL
+        if (show_first_row_ref && !is.null(panel_var)) {
+            first_lvl <- levels(ref_proj[[panel_var]])[1]
+            first_sum <- ref_sum[as.character(ref_sum[[panel_var]]) == first_lvl,
+                                 setdiff(names(ref_sum), panel_var)]
+            other_rows <- cmp_proj |>
+                dplyr::distinct(across(all_of(panel_var))) |>
+                dplyr::filter(as.character(.data[[panel_var]]) != first_lvl)
+            if (nrow(other_rows) > 0 && nrow(first_sum) > 0) {
+                ref_first_sum <- merge(other_rows, first_sum, by = NULL) |>
+                    tibble::as_tibble() |>
+                    .set_factor(panel_var, panel_order)
+            }
+        }
+
+        caption <- paste0(
+            "Diamonds: mean projected position (bars: \u00b11 sd). ",
+            "Small points: individual observations. ",
+            "Grey = reference",
+            if (!is.null(ref_first_sum)) "; white diamond = first-row reference" else "",
+            ".")
+
+        p <- plot_obs +
+            # reference: grey points, bars, diamond
+            geom_point(
+                data = ref_proj, aes(x = Dim.1, y = Dim.2),
+                colour = "grey60", size = 0.8, alpha = 0.25,
+                inherit.aes = FALSE) +
+            # compared: small transparent points
+            geom_point(
+                data = cmp_proj,
+                aes(x = Dim.1, y = Dim.2, colour = .data[[strat_col]]),
+                size = 0.8, alpha = 0.25, show.legend = FALSE,
+                inherit.aes = FALSE) +
+            geom_linerange(
+                data = ref_sum,
+                aes(x = mx, ymin = my - sdy, ymax = my + sdy),
+                colour = "grey40", alpha = 0.7, inherit.aes = FALSE) +
+            geom_linerange(
+                data = ref_sum,
+                aes(y = my, xmin = mx - sdx, xmax = mx + sdx),
+                colour = "grey40", alpha = 0.7, orientation = "y",
+                inherit.aes = FALSE) +
+            geom_point(
+                data = ref_sum, aes(x = mx, y = my),
+                shape = 23, fill = "grey60", colour = "black",
+                size = 3, alpha = 0.9, inherit.aes = FALSE)
+
+        if (!is.null(ref_first_sum)) {
+            p <- p +
+                geom_linerange(
+                    data = ref_first_sum,
+                    aes(x = mx, ymin = my - sdy, ymax = my + sdy),
+                    colour = "grey40", alpha = 0.7, inherit.aes = FALSE) +
+                geom_linerange(
+                    data = ref_first_sum,
+                    aes(y = my, xmin = mx - sdx, xmax = mx + sdx),
+                    colour = "grey40", alpha = 0.7, orientation = "y",
+                    inherit.aes = FALSE) +
+                geom_point(
+                    data = ref_first_sum, aes(x = mx, y = my),
+                    shape = 23, fill = "white", colour = "black",
+                    size = 3, alpha = 0.9, inherit.aes = FALSE)
+        }
+
+        p <- p +
+            geom_linerange(
+                data = cmp_sum,
+                aes(x = mx, ymin = my - sdy, ymax = my + sdy,
+                    colour = .data[[strat_col]]),
+                alpha = 0.6, inherit.aes = FALSE) +
+            geom_linerange(
+                data = cmp_sum,
+                aes(y = my, xmin = mx - sdx, xmax = mx + sdx,
+                    colour = .data[[strat_col]]),
+                alpha = 0.6, orientation = "y", inherit.aes = FALSE) +
+            geom_point(
+                data = cmp_sum,
+                aes(x = mx, y = my,
+                    fill = .data[[strat_col]], size = .data[[strat_col]]),
+                shape = 23, colour = "black", alpha = 0.9,
+                inherit.aes = FALSE) +
+            facet_grid(cols = facet_rows) +
+            labs(
+                title = if (is.null(title)) "PCA: reference vs compared" else title,
+                caption = caption,
+                x = "Dim.1", y = "Dim.2")
+
+        p <- my_custom_ggplot_theme(p, with_palette = FALSE) +
+            scale_colour_manual(values = line_colors, guide = "none") +
+            scale_fill_manual(values = line_colors, name = "Strategy") +
+            scale_size_manual(values = point_sizes, name = "Strategy")
+
+        if (!is.null(save_to)) standardised_ggplot_save(p, save_to)
+
+        return(list(
+            ref_data = ref_proj,
+            data = cmp_proj,
+            summary = cmp_sum,
+            ref_summary = ref_sum,
+            ref_first_summary = ref_first_sum,
+            plot = p))
+    }
+
+    # =====================================================================
+    # B. Not collapsed: one column per strategy, ellipses (as before)
+    # =====================================================================
+    strat_grid <- setNames(
+        data.frame(factor(strat_lvls, levels = strat_lvls)), strat_col)
+    ref_df <- merge(ref_proj, strat_grid, by = NULL) |>
+        tibble::as_tibble() |>
+        .set_factor(panel_var, panel_order)
+
+    ref_first <- NULL
+    if (show_first_row_ref && !is.null(panel_var)) {
+        first_lvl <- levels(ref_df[[panel_var]])[1]
+        first_pts <- ref_proj[as.character(ref_proj[[panel_var]]) == first_lvl,
+                              c("Dim.1", "Dim.2")]
+        other_rows <- cmp_proj |>
+            dplyr::distinct(across(all_of(panel_var))) |>
+            dplyr::filter(as.character(.data[[panel_var]]) != first_lvl)
+
+        if (nrow(other_rows) > 0 && nrow(first_pts) > 0) {
+            ref_first <- merge(other_rows, first_pts, by = NULL) |>
+                merge(strat_grid, by = NULL) |>
+                tibble::as_tibble() |>
+                .set_factor(panel_var, panel_order)
+        }
+    }
+
+    caption <- "grey dashed = reference ellipse; coloured = compared subset"
+
+    p <- plot_obs +
+        stat_ellipse(
+            data = ref_df, aes(x = Dim.1, y = Dim.2),
+            geom = "polygon", type = ellipse_type, level = ellipse_level,
+            fill = "grey60", colour = "black", alpha = 0.4,
+            linewidth = 0.6, linetype = "dashed", inherit.aes = FALSE)
+
+    if (!is.null(ref_first) && nrow(ref_first) > 0) {
+        p <- p + stat_ellipse(
+            data = ref_first, aes(x = Dim.1, y = Dim.2),
+            geom = "path", type = ellipse_type, level = ellipse_level,
+            colour = "black", linewidth = 0.6, linetype = "dashed",
+            inherit.aes = FALSE)
+    }
+
+    if (show_points) {
+        p <- p + geom_point(
+            data = cmp_proj,
+            aes(x = Dim.1, y = Dim.2, colour = .data[[strat_col]]),
+            alpha = 0.4, size = 0.8, inherit.aes = FALSE)
+    }
+
+    p <- p +
+        stat_ellipse(
+            data = cmp_proj,
+            aes(x = Dim.1, y = Dim.2,
+                fill = .data[[strat_col]], colour = .data[[strat_col]]),
+            geom = "polygon", type = ellipse_type, level = ellipse_level,
+            alpha = 0.35, linewidth = 0.7, inherit.aes = FALSE) +
+        facet_grid(rows = facet_rows, cols = facet_cols) +
+        labs(
+            title = if (is.null(title)) "PCA: reference vs compared" else title,
+            caption = caption,
+            x = "Dim.1", y = "Dim.2")
+
+    p <- my_custom_ggplot_theme(p, with_palette = FALSE) +
+        scale_fill_manual(values = line_colors, guide = "none") +
+        scale_colour_manual(values = line_colors, guide = "none") +
+        theme(legend.position = "none")
+
+    if (!is.null(save_to)) standardised_ggplot_save(p, save_to)
+
+    list(
+        data = cmp_proj,
+        plot = p)
 }
 
 
@@ -1540,5 +2042,182 @@ compare_lineplot <- function(
         data = diffs_df, 
         ref_data = ref_lines,
         summary = line_summary, 
+        plot = p)
+}
+
+# Density plot over k-folds of a column of a reference df and the same column 
+# in a compared df.
+# ARGS:
+#   - ref_scores, compare_scores: data.frames (metric, k, ...) used to
+#       compute the per-fold densities.
+#   - metric: metric name (the name of a column containing numerics).
+#   - title: string (default: the metric).
+#   - strat_var / strat_order: column mapped to the colour (one line per
+#       level). NULL = a single line.
+#   - panel_var / panel_order, random_strategy, summary_fun, save_to: 
+#       as in distribution_plot().
+# RETURNS:
+#   a list containing
+#       - data: per-fold differences,
+#       - summary: mean (summary_fun) and SD per line point,
+#       - plot: the resulting ggplot
+compare_densityplot <- function(
+        ref_scores, compare_scores,
+        metric,
+        title = NULL,
+        strat_var = NULL, strat_order = NULL,
+        panel_var = NULL, panel_order = NULL,
+        random_strategy = "random-sampling",
+        summary_fun = mean,
+        geom = c("density", "histogram"),
+        show_means = TRUE,
+        show_first_row_ref = TRUE,
+        save_to = NULL) {
+
+    geom <- match.arg(geom)
+    if (is.null(ref_scores) || is.null(compare_scores)) {
+        stop("Both ref_scores and compare_scores are required")
+    }
+
+    join_keys <- c(panel_var, "score")
+
+    # 1. Reference: one value per fold (and panel, and species if kept)
+    ref_summary <- ref_scores |>
+        .keep_panels(panel_var, panel_order) |>
+        mutate(score = .data[[metric]]) |>
+        group_by(across(all_of(join_keys))) |>
+        summarise(score = summary_fun(score, na.rm = TRUE), .groups = "drop")
+
+    # 2. Compared: one value per fold (and panel, species) x strat
+    compare_summary <- compare_scores |>
+        .keep_panels(panel_var, panel_order) |>
+        mutate(score = .data[[metric]]) |>
+        group_by(across(all_of(unique(c(join_keys, strat_var, "k"))))) |>
+        summarise(score = summary_fun(score, na.rm = TRUE), .groups = "drop")
+
+    # 3. Dummy columns / factor levels
+    if (is.null(strat_var)) {
+        compare_summary$.strat <- factor("all")
+        strat_col <- ".strat"
+    } else {
+        strat_col <- strat_var
+        lvls_strat <- .strategy_levels(
+            compare_summary[[strat_var]], strat_order, random_strategy)
+        compare_summary <- .set_factor(compare_summary, strat_var, lvls_strat)
+    }
+
+    compare_summary$.x <- factor("all")
+    x_col <- ".x"
+    compare_summary <- .set_factor(compare_summary, panel_var, panel_order)
+
+    # 4. Replicate the reference in every strat column
+    strat_lvls <- levels(compare_summary[[strat_col]])
+    strat_grid <- setNames(
+        data.frame(factor(strat_lvls, levels = strat_lvls)), strat_col)
+    ref_df <- merge(ref_summary, strat_grid, by = NULL) |>
+        tibble::as_tibble() |>
+        .set_factor(panel_var, panel_order)
+
+    # 5. Means per facet cell (optional vertical lines)
+    cmp_means <- compare_summary |>
+        group_by(across(all_of(unique(c(panel_var, strat_col, x_col))))) |>
+        summarise(m = mean(score, na.rm = TRUE), .groups = "drop")
+    ref_means <- ref_df |>
+        group_by(across(all_of(unique(c(panel_var, strat_col))))) |>
+        summarise(m = mean(score, na.rm = TRUE), .groups = "drop")
+
+    # Reference mean of the first row, copied into every other row
+    ref_first <- NULL
+    if (show_first_row_ref && !is.null(panel_var)) {
+        # first row = first panel level that has a reference
+        ref_sorted <- ref_means |> arrange(.data[[panel_var]])
+        first_lvl <- as.character(ref_sorted[[panel_var]][1])
+
+        first_vals <- ref_sorted |>
+            filter(as.character(.data[[panel_var]]) == first_lvl) |>
+            select(all_of(strat_col), m_first = m)
+
+        # every other row that appears in the compared data
+        other_rows <- compare_summary |>
+            distinct(across(all_of(panel_var))) |>
+            filter(as.character(.data[[panel_var]]) != first_lvl)
+
+        if (nrow(other_rows) > 0) {
+            ref_first <- merge(other_rows, first_vals, by = NULL) |>
+                tibble::as_tibble()
+        }
+    }
+
+    caption <- "One value per fold. Grey = reference. Coloured = compared."
+
+    # 6. Plot
+    p <- ggplot()
+
+    if (geom == "density") {
+        p <- p +
+            geom_density(
+                data = ref_df, aes(x = score),
+                fill = "grey60", colour = "black", alpha = 0.4,
+                linewidth = 0.6, linetype = "dashed") +
+            geom_density(
+                data = compare_summary,
+                aes(x = score,
+                    fill = .data[[strat_col]], colour = .data[[strat_col]],
+                    group = .data[[x_col]]),
+                alpha = 0.35, linewidth = 0.7)
+    } else {
+        p <- p +
+            geom_histogram(
+                data = ref_df, aes(x = score, y = after_stat(density)),
+                fill = "grey60", colour = "black", alpha = 0.4, bins = 20) +
+            geom_histogram(
+                data = compare_summary,
+                aes(x = score, y = after_stat(density),
+                    fill = .data[[strat_col]], colour = .data[[strat_col]],
+                    group = .data[[x_col]]),
+                alpha = 0.35, bins = 20, position = "identity")
+    }
+
+    if (show_means) {
+        p <- p +
+            geom_vline(data = ref_means, aes(xintercept = m),
+                       colour = "black", linetype = "dashed") +
+            geom_vline(data = cmp_means,
+                       aes(xintercept = m, colour = .data[[strat_col]]),
+                       linetype = "solid", linewidth = 0.5)
+    }
+
+    if (!is.null(ref_first) && nrow(ref_first) > 0) {
+        p <- p + geom_vline(
+            data = ref_first, aes(xintercept = m_first),
+            colour = "black", linetype = "dashed")
+    }
+
+    p <- p +
+        facet_grid(
+            rows = if (is.null(panel_var)) NULL else vars(.data[[panel_var]]),
+            cols = if (is.null(strat_var)) NULL else vars(.data[[strat_var]]),
+            scales = "fixed") +
+        labs(
+            title = if (is.null(title)) metric else title,
+            caption = caption,
+            fill = if (is.null(strat_var)) NULL else .pretty_label(strat_var),
+            colour = if (is.null(strat_var)) NULL else .pretty_label(strat_var),
+            x = metric, y = "Density")
+
+    line_colors <- .strategy_colours(
+        levels(compare_summary[[strat_col]]), random_strategy,
+        random_colour = "grey50")
+
+    guide_type <- "none"   # strategies are already labelled by the facet columns
+    p <- my_custom_ggplot_theme(p, with_palette = FALSE) +
+        scale_fill_manual(values = line_colors, guide = guide_type) +
+        scale_colour_manual(values = line_colors, guide = "none")
+
+    if (!is.null(save_to)) standardised_ggplot_save(p, save_to)
+    list(
+        ref_data = ref_df,
+        data = compare_summary,
+        ref_first = ref_first,
         plot = p)
 }

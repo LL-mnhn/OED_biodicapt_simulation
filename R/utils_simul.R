@@ -80,8 +80,25 @@ customSampleOccurrences <- function(
     return(detected)
 }
 
+# A function that computes the raw suitability for a set of samples according 
+# to their position in a PCA and an ellipsoid (defined by its means and sds)
+# ARGS:
+#   - env_df: a data.frame with columns that are the same as names(pca$tab).
+#   - pca: a dudi.pca object (computed from raster_stack values).
+#   - means: a vector of two numerics. The means for each PCA axis.
+#   - sds: a vector of two numerics. The SDs for each PCA axis.
+# RETURNS:
+#   - A vector with one suitability value per row in env_df
+pca_suitability_raw <- function(env_df, pca, means, sds) {
+    X <- as.matrix(env_df[, names(pca$tab)])   # selects by name, fixes column order
+    X <- sweep(sweep(X, 2, pca$cent), 2, pca$norm, "/")
+    sc <- X %*% as.matrix(pca$c1[, 1:2])
+    dnorm(sc[, 1], means[1], sds[1]) * dnorm(sc[, 2], means[2], sds[2])
+}
+
 # A location-free equivalent of customSampleOccurrences. Designed for data 
 # obtained from anonymised locations, avoids bias from location blur.
+# (it copies virtualspecies internal use of .pca.coordinates)
 # ARGS:
 #   - vector_stack: a SpatVector containing the same columns as those used to 
 #       compute precomputed_pca.
@@ -99,44 +116,24 @@ customSampleOccurrences <- function(
 #   - a vector of observations/detections (contains values of 0/NA or 1)
 customSampleOccurrencesLocationFree <- function(
         vector_stack, precomputed_pca, sp_pca_coords, sp_pa_params,
-        detection.probability, error.probability
-    ) {
+        detection.probability, error.probability) {
+    # Get suitability for each sample
+    raw <- pca_suitability_raw(
+        as.data.frame(vector_stack), 
+        precomputed_pca,
+        sp_pca_coords$means,
+        sp_pca_coords$sds)
     
-    # Convert vector data to a "dummy" raster
-    data_stack <- as.data.frame(vector_stack)
-    raster_stack <- rast(
-        nrows = nrow(data_stack), ncols = 1, nlyrs = ncol(data_stack),
-        xmin = 0, xmax = 1, ymin = 0, ymax = nrow(data_stack))
-    values(raster_stack) <- data_stack
-    names(raster_stack) <- names(data_stack) 
-
-    # Get suitability for each cell
-    suitability <- suppressMessages(generateSpFromPCA(
-        raster.stack = raster_stack,
-        pca = precomputed_pca,
-        means = c(sp_pca_coords$means["mean1"], sp_pca_coords$means["mean2"]), 
-        sds = c(sp_pca_coords$sds["sd1"], sp_pca_coords$sds["sd2"]),
-        plot = FALSE)$suitab.raster)
+    # Rescale according to virtualspecies generated raster values
+    suit <- (raw - sp_pca_coords$min_rescale) /
+            (sp_pca_coords$max_rescale - sp_pca_coords$min_rescale)
     
-    # Get presence - absence for each cell
-    PA <- suppressMessages(convertToPA(
-        suitability,
-        PA.method = "probability",
-        prob.method = "logistic",
-        alpha = sp_pa_params$alpha,
-        beta = sp_pa_params$beta, 
-        plot = FALSE)$pa.raster)
-    pa_vals <- values(unwrap(PA), mat = FALSE)
-    
-    # On top of presence - absence (which is probability-based) 
-    # add detection noise
-    detected <- ifelse(
-        pa_vals == 1,
-        rbinom(length(pa_vals), 1, prob = detection.probability),
-        rbinom(length(pa_vals), 1, prob = error.probability)
-    )
-
-    return(detected)
+    # Simulate presence-absence
+    p  <- 1 / (1 + exp((suit - sp_pa_params$beta) / sp_pa_params$alpha))
+    pa <- rbinom(length(p), 1, p)
+    ifelse(pa == 1,
+           rbinom(length(pa), 1, detection.probability),
+           rbinom(length(pa), 1, error.probability))
 }
 
 # A function that mimics virtualspecies::convertToPA but uses a specific set
@@ -284,7 +281,9 @@ simulate_from_PCA <- function(
             # Store the coordinates that were picked for the ellipsoid
             k_sp_params[[paste0("sp_", sp_i)]] <- list(
                 means = suitability$details$means,
-                sds = suitability$details$sds
+                sds = suitability$details$sds,
+                min_rescale = suitability$details$min_prob_rescale,
+                max_rescale = suitability$details$max_prob_rescale
             )
 
             # Determine presence-absence based on target species prevalence
