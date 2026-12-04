@@ -81,7 +81,7 @@ save_exploration <- function() {
         prompt = paste0(paste0(
             "Show exploration plots of data, save figures & occurrences?",
             "(overwrites previous files in 'outputs/data_exploration')? [Y/n]: ")),
-        remote_username = remote_username,
+        remote_username = REMOTE_USERNAME,
         default_remote_behaviour = "Yes"
         )
     cleaned_answer <- tolower(trimws(make_plots))
